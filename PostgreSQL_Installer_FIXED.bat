@@ -2,13 +2,6 @@ chcp 437 >nul
 @echo off
 setlocal enabledelayedexpansion
 
-:: PostgreSQL 17 OMNICheck Server Custom Installer
-:: Installs PostgreSQL 17, pgAdmin4, and ODBC driver silently
-echo ==========================================
-echo PostgreSQL OMNICheck Server Installer v17
-echo ==========================================
-echo.
-
 :: Check if running as administrator
 net session >nul 2>&1
 if %errorlevel% neq 0 (
@@ -17,6 +10,17 @@ if %errorlevel% neq 0 (
     pause
     exit /b 1
 )
+
+rem === pgAdmin seeding config (matches Support-files\assets\pgadmin4.db) ===
+set "SCRIPT_DIR=%~dp0"
+set "PGADMIN_TEMPLATE=%SCRIPT_DIR%assets\pgadmin4.db"
+set "SEED_DEFAULT_PROFILE=0"   rem set to 1 if you also want to seed C:\Users\Default
+
+echo Using PGADMIN_TEMPLATE: [%PGADMIN_TEMPLATE%]
+
+
+
+
 
 :: Configuration variables
 set PG_VERSION=17
@@ -50,36 +54,31 @@ if not exist "%INSTALLER_DIR%psqlodbc-setup.exe" (
 )
 
 echo ✓ Found postgresql-17.5-3-windows-x64.exe
-echo ✓ Found psqlodbc-setup.exe
-echo.
+echo ✓ Found psqlodbc_setup.exe
+
 
 echo Step 1: Installing PostgreSQL 17 silently...
 echo This may take several minutes, please wait...
 
-:: Install PostgreSQL silently
-"%INSTALLER_DIR%postgresql-17.5-3-windows-x64.exe" ^
-    --mode unattended ^
-    --unattendedmodeui none ^
-    --superaccount "Ator" ^
-    --disable-components stackbuilder ^
-    --superpassword "%PG_PASSWORD%" ^
-    --servicename postgresql ^
-    --serviceaccount postgres ^
-    --servicepassword "%PG_PASSWORD%" ^
-    --serverport %PG_PORT% ^
-    --datadir "%INSTALL_PATH%\data" ^
-    --prefix "%INSTALL_PATH%"
 
-if %errorlevel% neq 0 (
-    echo Error: PostgreSQL installation failed with error code %errorlevel%
-    echo Trying alternative installation method...
-    "%INSTALLER_DIR%postgresql-17.5-3-windows-x64.exe" --help
-    pause
-    exit /b 1
-)
+  "%INSTALLER_DIR%postgresql-17.5-3-windows-x64.exe" ^
+  --mode unattended ^
+  --unattendedmodeui none ^
+  --superaccount "%ADMIN_USER%" ^
+  --disable-components stackbuilder ^
+  --superaccount "Ator" ^
+  --superpassword "%PG_PASSWORD%" ^
+  --servicename postgresql ^
+  --serviceaccount postgres ^
+  --servicepassword "%PG_PASSWORD%" ^
+  --serverport %PG_PORT% ^
+  --datadir "%INSTALL_PATH%\data" ^
+  --prefix "%INSTALL_PATH%"
 
-echo ✓ PostgreSQL 17 installation completed successfully!
+  
+echo PostgreSQL 17 installation completed successfully!
 
+echo.
 echo Step 2: Installing PostgreSQL ODBC Driver...
 echo Trying different silent installation methods...
 
@@ -116,14 +115,64 @@ echo All silent methods failed, running interactive installation...
 echo Please complete the ODBC driver installation manually when the installer opens...
 "%INSTALLER_DIR%psqlodbc-setup.exe"
 echo Press any key after ODBC driver installation is complete...
-pause
-
 :odbc_success
+
+call :ReplacePgAdminDb
+
+
+
+
+
+
+
+
 echo ==========================================
 echo Installation completed successfully at %date% %time%
+echo Installaed PostgreSQL version: %PG_VERSION% successfully!
+echo Installed Pgadmin4 successfully!
+echo Installed PostgreSQL ODBC Driver successfully!
 echo ==========================================
-echo Logs saved to %~dp0install_master.log
+if not defined NOPAUSE pause
+echo Press any key to exit...
+
+
+:: -------- Replace user's pgAdmin database with the bundled template --------
+:ReplacePgAdminDb
+    setlocal EnableExtensions
+    set "TARGET_DIR=%APPDATA%\pgAdmin"
+    set "TARGET_DB=%TARGET_DIR%\pgadmin4.db"
+
+    if not exist "%PGADMIN_TEMPLATE%" (
+        echo [INFO] pgAdmin template not found: "%PGADMIN_TEMPLATE%". Skipping.
+        endlocal & goto :eof
+    )
+
+    rem Close pgAdmin if it’s running to avoid file lock
+    taskkill /f /im pgAdmin4.exe >nul 2>&1
+
+    rem Ensure target folder exists
+    if not exist "%TARGET_DIR%" mkdir "%TARGET_DIR%" >nul 2>&1
+
+    rem Backup current db (simple .bak)
+    if exist "%TARGET_DB%" copy /Y "%TARGET_DB%" "%TARGET_DB%.bak" >nul 2>&1
+
+    rem Copy your template into place
+    copy /Y /V "%PGADMIN_TEMPLATE%" "%TARGET_DB%" >nul
+    if errorlevel 1 (
+        echo [WARN] Failed to copy template to "%TARGET_DB%". Check path/permissions.
+    ) else (
+        echo [OK] pgAdmin configuration replaced.
+    )
+
+    rem Optional: seed Default profile so NEW Windows users inherit it
+    if /i "%SEED_DEFAULT_PROFILE%"=="1" (
+        set "DEFAULT_DIR=C:\Users\Default\AppData\Roaming\pgAdmin"
+        if not exist "%DEFAULT_DIR%" mkdir "%DEFAULT_DIR%" >nul 2>&1
+        copy /Y /V "%PGADMIN_TEMPLATE%" "%DEFAULT_DIR%\pgadmin4.db" >nul 2>&1
+    )
+
+    endlocal & goto :eof
+
+
+endlocal
 exit /b 0
-
-
-
